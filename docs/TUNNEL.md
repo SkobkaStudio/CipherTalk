@@ -45,10 +45,13 @@ Cloudflare бесплатно не ограничивает throughput явно,
 ```bash
 sudo /opt/ciphertalk/scripts/install-cloudflared.sh
 sudo /opt/ciphertalk/scripts/start-cloudflared.sh
+# в другом терминале — текущий URL:
+/opt/ciphertalk/scripts/tunnel-url.sh
 ```
 
-Появится URL вида `https://<случайный>.trycloudflare.com`; он меняется при
-каждом перезапуске. HTTPS-сертификат Cloudflare валиден, но перед использованием
+На сервере также установлен `ciphertalk-cloudflared.service`, поэтому быстрый
+туннель уже запущен. URL меняется при каждом перезапуске; всегда смотрите его
+через `/opt/ciphertalk/scripts/tunnel-url.sh`. HTTPS-сертификат Cloudflare валиден, но перед использованием
 убедитесь, что вам подходит передача трафика через Cloudflare.
 
 Для постоянного домена нужен аккаунт Cloudflare и named tunnel:

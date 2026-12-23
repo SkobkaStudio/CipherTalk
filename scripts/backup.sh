@@ -41,6 +41,13 @@ printf '%s\n' "$STAMP" > "$BACKUP_DIR/latest"
 chmod 600 "$BACKUP_DIR/latest"
 
 # Keep a bounded history. Never delete the files referenced by `latest`.
-find "$BACKUP_DIR" -maxdepth 1 -type f \( -name 'db-*.dump' -o -name 'uploads-*.tar.gz' -o -name 'checksums-*.sha256' \) -mtime "+$KEEP_DAYS" -delete
+LATEST_STAMP="$(cat "$BACKUP_DIR/latest" 2>/dev/null || true)"
+while IFS= read -r file; do
+  base="$(basename "$file")"
+  if [[ -n "$LATEST_STAMP" && "$base" == *-"$LATEST_STAMP".* ]]; then
+    continue
+  fi
+  rm -f -- "$file"
+done < <(find "$BACKUP_DIR" -maxdepth 1 -type f \( -name 'db-*.dump' -o -name 'uploads-*.tar.gz' -o -name 'checksums-*.sha256' \) -mtime "+$KEEP_DAYS")
 
 echo "[backup] OK: $STAMP"
