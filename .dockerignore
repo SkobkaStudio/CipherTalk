@@ -17,3 +17,5 @@ tests
 .cargo-home
 chromedriver
 rust-toolchain.toml
+.backups
+scripts/*.log

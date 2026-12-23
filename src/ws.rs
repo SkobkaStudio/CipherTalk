@@ -613,10 +613,48 @@ async fn handle_client_event(
                 .publish(
                     chat_id,
                     ServerEvent::CallAnswer {
+                        call_id: call_id.clone(),
+                        chat_id,
+                        from_user_id: auth.user_id,
+                        sdp,
+                    },
+                )
+                .await;
+            state
+                .hub
+                .publish(
+                    chat_id,
+                    ServerEvent::CallAccepted {
+                        call_id,
+                        chat_id,
+                        from_user_id: auth.user_id,
+                    },
+                )
+                .await;
+        }
+        ClientEvent::CallRenegotiate {
+            call_id,
+            chat_id,
+            sdp,
+            video,
+        } => {
+            if !valid_call_id(&call_id) || sdp.len() > 60_000 {
+                send_error(state, conn_id, "invalid_call", "Некорректный вызов");
+                return;
+            }
+            if !call_chat_allowed(state, conn_id, chat_id, auth.user_id).await {
+                return;
+            }
+            state
+                .hub
+                .publish(
+                    chat_id,
+                    ServerEvent::CallRenegotiate {
                         call_id,
                         chat_id,
                         from_user_id: auth.user_id,
                         sdp,
+                        video,
                     },
                 )
                 .await;

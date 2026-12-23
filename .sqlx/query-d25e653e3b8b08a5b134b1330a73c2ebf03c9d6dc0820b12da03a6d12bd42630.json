@@ -1,0 +1,118 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        SELECT ug.id, ug.recipient_id, ug.message, ug.created_at,\n               g.id AS gift_id, g.slug, g.name, g.emoji, g.price, g.rarity, g.description,\n               u.id AS \"sender_id?\",\n               u.username AS \"sender_username?\",\n               u.display_name AS \"sender_display_name?\",\n               u.bio AS \"sender_bio?\",\n               u.avatar_url AS \"sender_avatar_url?\",\n               u.last_seen_at AS \"sender_last_seen_at?\"\n        FROM user_gifts ug\n        JOIN gift_catalog g ON g.id = ug.gift_id\n        LEFT JOIN users u ON u.id = ug.sender_id\n        WHERE ug.id = $1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 1,
+        "name": "recipient_id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 2,
+        "name": "message",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 3,
+        "name": "created_at",
+        "type_info": "Timestamptz"
+      },
+      {
+        "ordinal": 4,
+        "name": "gift_id",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 5,
+        "name": "slug",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 6,
+        "name": "name",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 7,
+        "name": "emoji",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 8,
+        "name": "price",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 9,
+        "name": "rarity",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 10,
+        "name": "description",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 11,
+        "name": "sender_id?",
+        "type_info": "Int8"
+      },
+      {
+        "ordinal": 12,
+        "name": "sender_username?",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 13,
+        "name": "sender_display_name?",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 14,
+        "name": "sender_bio?",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 15,
+        "name": "sender_avatar_url?",
+        "type_info": "Text"
+      },
+      {
+        "ordinal": 16,
+        "name": "sender_last_seen_at?",
+        "type_info": "Timestamptz"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "d25e653e3b8b08a5b134b1330a73c2ebf03c9d6dc0820b12da03a6d12bd42630"
+}

@@ -32,6 +32,13 @@ pub enum ClientEvent {
         chat_id: i64,
         sdp: String,
     },
+    #[serde(rename = "call.renegotiate")]
+    CallRenegotiate {
+        call_id: String,
+        chat_id: i64,
+        sdp: String,
+        video: bool,
+    },
     #[serde(rename = "call.ice")]
     CallIce {
         call_id: String,
@@ -75,6 +82,12 @@ pub enum ServerEvent {
         chat_id: i64,
         message_id: i64,
     },
+    #[serde(rename = "message.reactions")]
+    MessageReactions {
+        chat_id: i64,
+        message_id: i64,
+        reactions: Vec<crate::models::message::ReactionSummary>,
+    },
     Typing {
         chat_id: i64,
         user_id: i64,
@@ -106,6 +119,20 @@ pub enum ServerEvent {
         from_user_id: i64,
         sdp: String,
     },
+    #[serde(rename = "call.renegotiate")]
+    CallRenegotiate {
+        call_id: String,
+        chat_id: i64,
+        from_user_id: i64,
+        sdp: String,
+        video: bool,
+    },
+    #[serde(rename = "call.accepted")]
+    CallAccepted {
+        call_id: String,
+        chat_id: i64,
+        from_user_id: i64,
+    },
     #[serde(rename = "call.ice")]
     CallIce {
         call_id: String,
@@ -123,6 +150,11 @@ pub enum ServerEvent {
     #[serde(rename = "user.updated")]
     UserUpdated {
         user: PublicUser,
+    },
+    #[serde(rename = "gift.received")]
+    GiftReceived {
+        chat_id: i64,
+        gift: crate::models::gift::UserGift,
     },
     Pong,
     Error {
@@ -156,6 +188,7 @@ mod tests {
                 content: "hi".to_owned(),
                 attachment: None,
                 reply_to: None,
+                reactions: Vec::new(),
                 created_at: chrono::Utc::now(),
                 edited_at: None,
                 deleted_at: None,

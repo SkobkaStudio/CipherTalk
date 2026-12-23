@@ -51,6 +51,15 @@ const state = {
   recording: null,
   profileAvatarBlob: null,
   call: null,
+  giftsCatalog: [],
+  myGifts: [],
+  selectedGift: null,
+  stickerPacks: [],
+  activeStickerPack: null,
+  reactionTarget: null,
+  newyear: false,
+  rtcConfig: null,
+  snowFrame: 0,
 };
 
 const AVATAR_COLORS = [
@@ -501,6 +510,7 @@ async function enterApp() {
   await loadChats();
   connectWs();
   initPush();
+  initRtcConfig();
 
   const requestedChat = Number(new URLSearchParams(location.search).get('chat'));
   if (Number.isFinite(requestedChat) && requestedChat > 0) {
@@ -766,9 +776,15 @@ function renderChatHeader() {
     $('chat-subtitle').textContent = formatLastSeen(chat.peer?.last_seen_at);
     $('chat-subtitle').classList.add('online');
     const actions = el('div', 'chat-actions');
+    const giftButton = el('button', 'icon-btn', '🎁');
+    giftButton.type = 'button';
+    giftButton.title = 'Подарить подарок';
+    giftButton.setAttribute('aria-label', 'Подарить подарок');
+    giftButton.addEventListener('click', openGiftModal);
     actions.append(
       callHeaderButton('audio', 'Аудиозвонок', () => startCall(false)),
       callHeaderButton('video', 'Видеозвонок', () => startCall(true)),
+      giftButton,
     );
     $('chat-meta').replaceChildren(actions);
   }
@@ -781,8 +797,30 @@ function normalizeMessage(message) {
   return {
     ...message,
     content: message?.content ?? '',
+    reactions: Array.isArray(message?.reactions) ? message.reactions : [],
     is_deleted: Boolean(message?.is_deleted || message?.deleted_at),
   };
+}
+
+function buildReactionsNode(message) {
+  if (!message.reactions?.length) return null;
+  const wrap = el('div', 'msg-reactions');
+  for (const reaction of message.reactions) {
+    const mine = (reaction.user_ids || []).some((id) => Number(id) === state.me?.id);
+    const chip = el(
+      'button',
+      `reaction-chip${mine ? ' reacted' : ''}`,
+      `${reaction.emoji} ${reaction.count}`,
+    );
+    chip.type = 'button';
+    chip.title = mine ? 'Убрать реакцию' : 'Поставить реакцию';
+    chip.addEventListener('click', (event) => {
+      event.stopPropagation();
+      toggleReaction(message, reaction.emoji);
+    });
+    wrap.append(chip);
+  }
+  return wrap;
 }
 
 function rebuildMessageIndex(chatId) {
@@ -974,6 +1012,9 @@ function buildMessageNode(message) {
     );
   }
 
+  const reactionsNode = buildReactionsNode(message);
+  if (reactionsNode) bubble.append(reactionsNode);
+
   const meta = el('div', 'msg-meta');
   meta.append(el('span', 'msg-time', formatTime(message.created_at)));
   if (message.edited_at && !message.is_deleted) {
@@ -1001,6 +1042,7 @@ function buildMessageNode(message) {
 
   const actions = el('div', 'msg-actions');
   if (!message.is_deleted && !message._pending && !message._failed) {
+    actions.append(actionButton('☺', 'Реакция', () => openReactionModal(message)));
     actions.append(actionButton('↩', 'Ответить', () => setReply(message)));
     if (own) {
       actions.append(actionButton('✎', 'Редактировать', () => startEdit(message, bubble)));
@@ -1545,6 +1587,10 @@ function connectWs() {
     if (state.ws !== socket) return;
     state.wsReady = true;
     state.wsRetry = 0;
+    if (state.call?.wsTimer) {
+      clearTimeout(state.call.wsTimer);
+      state.call.wsTimer = null;
+    }
     setConnection('online');
     subscribeAllChats();
     catchUpActiveChat();
@@ -1567,7 +1613,15 @@ function connectWs() {
     state.ws = null;
     state.wsReady = false;
     state.subscribed.clear();
-    if (state.call) closeCall(false);
+    if (state.call && !state.call.wsTimer) {
+      const call = state.call;
+      call.wsTimer = setTimeout(() => {
+        if (state.call === call && !state.wsReady) {
+          toast('Связь с сервером потеряна, звонок завершён');
+          closeCall(true, 'connection_lost');
+        }
+      }, 15000);
+    }
     setConnection('offline');
     if (state.wsClosedByUs) return;
 
@@ -1658,6 +1712,9 @@ function handleWsEvent(event) {
     case 'message.deleted':
       handleDeletedMessage(event.chat_id, event.message_id);
       break;
+    case 'message.reactions':
+      handleReactionEvent(event);
+      break;
     case 'typing':
       if (
         event.chat_id === state.activeChatId &&
@@ -1676,11 +1733,20 @@ function handleWsEvent(event) {
     case 'user.updated':
       handleUserUpdated(event.user);
       break;
+    case 'gift.received':
+      handleGiftReceived(event);
+      break;
     case 'call.offer':
       handleCallOffer(event);
       break;
     case 'call.answer':
       handleCallAnswer(event);
+      break;
+    case 'call.accepted':
+      handleCallAccepted(event);
+      break;
+    case 'call.renegotiate':
+      handleCallRenegotiate(event);
       break;
     case 'call.ice':
       handleCallIce(event);
@@ -2488,6 +2554,7 @@ async function handlePickedFile(file, mode = 'media', forcedDurationMs = null) {
     }
     if (stillActive) hideReply();
     await sendAttachmentMessage(chatId, attachment, caption, replyId);
+    if (kind === 'sticker') await saveStickerToDefault(attachment.id);
   } catch (error) {
     if (!uploadState.cancelled) toast(error.message || 'Ошибка загрузки');
   } finally {
@@ -2513,6 +2580,7 @@ async function sendAttachmentMessage(chatId, attachment, caption, replyToId = nu
   }
   updateChatPreviewFromMessage(chatId, message, { force: true });
   if (state.activeChatId !== chatId) toast('Вложение отправлено в другой чат');
+  return message;
 }
 
 function cancelUpload() {
@@ -2616,6 +2684,9 @@ function openProfileModal() {
   $('profile-username').textContent = `@${state.me.username}`;
   $('profile-error').classList.add('hidden');
   updateNotificationUi();
+  updateThemeUi();
+  updateProfileStars();
+  loadMyGifts();
   $('profile-modal').classList.remove('hidden');
 }
 
@@ -2977,6 +3048,39 @@ function updateUnreadTitle() {
 /* --------------------------------------------------------------------------
    1:1 WebRTC calls
    -------------------------------------------------------------------------- */
+async function initRtcConfig() {
+  try {
+    state.rtcConfig = await api('/rtc/config');
+  } catch {
+    state.rtcConfig = null;
+  }
+}
+
+function iceServersForCall() {
+  if (state.rtcConfig?.ice_servers?.length) return state.rtcConfig.ice_servers;
+  return [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+  ];
+}
+
+async function acquireCallMedia(video) {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: true,
+      video: Boolean(video),
+    });
+    return { stream, video: Boolean(video) };
+  } catch (error) {
+    if (!video || ['NotFoundError', 'NotReadableError', 'OverconstrainedError'].includes(error?.name)) {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (window.console) console.info('camera unavailable, falling back to audio', error?.name);
+      return { stream, video: false };
+    }
+    throw error;
+  }
+}
+
 function secureCallAvailable() {
   return Boolean(
     window.isSecureContext &&
@@ -3027,10 +3131,9 @@ function updateCallUi(call) {
 
 function createCallPeer(call) {
   const pc = new RTCPeerConnection({
-    iceServers: [
-      { urls: 'stun:stun.l.google.com:19302' },
-      { urls: 'stun:stun1.l.google.com:19302' },
-    ],
+    iceServers: iceServersForCall(),
+    iceCandidatePoolSize: 2,
+    bundlePolicy: 'max-bundle',
   });
   call.pc = pc;
 
@@ -3059,14 +3162,62 @@ function createCallPeer(call) {
   pc.onconnectionstatechange = () => {
     if (state.call !== call) return;
     if (pc.connectionState === 'connected') {
+      clearTimeout(call.failTimer);
+      call.failTimer = null;
       markCallActive(call);
     } else if (pc.connectionState === 'failed') {
-      toast('Соединение потеряно');
-      closeCall(true, 'connection_lost');
+      if (call.direction === 'outgoing') {
+        attemptIceRestart(call);
+      } else if (!call.failTimer) {
+        call.failTimer = setTimeout(() => {
+          if (state.call === call && pc.connectionState !== 'connected') {
+            toast('Соединение потеряно');
+            closeCall(true, 'connection_lost');
+          }
+        }, 12000);
+      }
+    } else if (pc.connectionState === 'disconnected') {
+      if (!call.failTimer) {
+        call.failTimer = setTimeout(() => {
+          if (state.call === call && pc.connectionState !== 'connected') {
+            if (call.direction === 'outgoing') attemptIceRestart(call);
+            else {
+              toast('Соединение потеряно');
+              closeCall(true, 'connection_lost');
+            }
+          }
+        }, 12000);
+      }
     } else {
       updateCallUi(call);
     }
   };
+}
+
+async function attemptIceRestart(call) {
+  if (state.call !== call || !call.pc) return;
+  call.failTimer = null;
+  if ((call.iceRestarts || 0) >= 2) {
+    toast('Не удалось восстановить звонок');
+    closeCall(true, 'connection_lost');
+    return;
+  }
+  call.iceRestarts = (call.iceRestarts || 0) + 1;
+  toast('Переподключаю звонок…');
+  try {
+    const offer = await call.pc.createOffer({ iceRestart: true });
+    await call.pc.setLocalDescription(offer);
+    sendWs({
+      type: 'call.renegotiate',
+      call_id: call.id,
+      chat_id: call.chatId,
+      sdp: offer.sdp,
+      video: Boolean(call.video),
+    });
+  } catch {
+    toast('Не удалось восстановить звонок');
+    closeCall(true, 'connection_failed');
+  }
 }
 
 function markCallActive(call) {
@@ -3093,7 +3244,7 @@ async function startCall(video) {
   const chat = state.activeChat;
   if (!chat || chat.kind !== 'private' || !chat.peer) return;
   if (!secureCallAvailable()) {
-    toast('Звонки работают только по HTTPS. Откройте https://192.168.1.34:8443');
+    toast('Звонки работают только по HTTPS. Откройте https://192.168.1.34');
     return;
   }
   if (state.call) {
@@ -3101,6 +3252,7 @@ async function startCall(video) {
     return;
   }
   if (state.recording) stopRecording(false);
+  if (!state.rtcConfig) await initRtcConfig();
 
   const call = {
     id: makeId(),
@@ -3118,6 +3270,10 @@ async function startCall(video) {
     remoteStream: null,
     timer: null,
     timeout: null,
+    failTimer: null,
+    wsTimer: null,
+    iceRestarts: 0,
+    sentAnswer: false,
     startedAt: 0,
   };
   state.call = call;
@@ -3130,14 +3286,14 @@ async function startCall(video) {
   }, 45000);
 
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: true,
-      video: Boolean(video),
-    });
+    const media = await acquireCallMedia(video);
+    const stream = media.stream;
     if (state.call !== call) {
       stream.getTracks().forEach((track) => track.stop());
       return;
     }
+    call.video = media.video;
+    if (video && !media.video) toast('Камера недоступна — звонок идёт только со звуком');
     call.localStream = stream;
     createCallPeer(call);
     updateCallUi(call);
@@ -3167,7 +3323,7 @@ async function startCall(video) {
   }
 }
 
-function handleCallOffer(event) {
+async function handleCallOffer(event) {
   if (event.from_user_id === state.me?.id) return;
   if (state.call) {
     sendWs({
@@ -3178,7 +3334,11 @@ function handleCallOffer(event) {
     });
     return;
   }
-  const chat = state.chatsById.get(event.chat_id);
+  let chat = state.chatsById.get(event.chat_id);
+  if (!chat) {
+    await loadChats();
+    chat = state.chatsById.get(event.chat_id);
+  }
   if (!chat || chat.kind !== 'private') return;
   if (!secureCallAvailable()) {
     sendWs({
@@ -3206,6 +3366,10 @@ function handleCallOffer(event) {
     remoteStream: null,
     timer: null,
     timeout: null,
+    failTimer: null,
+    wsTimer: null,
+    iceRestarts: 0,
+    sentAnswer: false,
     startedAt: 0,
   };
   state.call = call;
@@ -3220,15 +3384,16 @@ async function acceptCall() {
     return;
   }
   $('call-accept').disabled = true;
+  if (!state.rtcConfig) await initRtcConfig();
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: true,
-      video: call.video,
-    });
+    const media = await acquireCallMedia(call.video);
+    const stream = media.stream;
     if (state.call !== call) {
       stream.getTracks().forEach((track) => track.stop());
       return;
     }
+    if (call.video && !media.video) toast('Камера недоступна — звонок идёт только со звуком');
+    call.video = media.video;
     call.localStream = stream;
     createCallPeer(call);
     await call.pc.setRemoteDescription({
@@ -3238,6 +3403,7 @@ async function acceptCall() {
     await flushCallCandidates(call);
     const answer = await call.pc.createAnswer();
     await call.pc.setLocalDescription(answer);
+    call.sentAnswer = true;
     sendWs({
       type: 'call.answer',
       call_id: call.id,
@@ -3275,6 +3441,38 @@ async function handleCallAnswer(event) {
     updateCallUi(call);
   } catch {
     toast('Не удалось установить соединение');
+    closeCall(true, 'connection_failed');
+  }
+}
+
+function handleCallAccepted(event) {
+  const call = state.call;
+  if (!call || call.id !== event.call_id || call.direction !== 'incoming' || call.sentAnswer) {
+    return;
+  }
+  closeCall(false);
+  toast('Звонок принят на другом устройстве');
+}
+
+async function handleCallRenegotiate(event) {
+  if (event.from_user_id === state.me?.id) return;
+  const call = state.call;
+  if (!call || call.id !== event.call_id || !call.pc) return;
+  try {
+    await call.pc.setRemoteDescription({ type: 'offer', sdp: event.sdp });
+    await flushCallCandidates(call);
+    const answer = await call.pc.createAnswer();
+    await call.pc.setLocalDescription(answer);
+    call.sentAnswer = true;
+    sendWs({
+      type: 'call.answer',
+      call_id: call.id,
+      chat_id: call.chatId,
+      sdp: answer.sdp,
+    });
+    updateCallUi(call);
+  } catch {
+    toast('Не удалось восстановить звонок');
     closeCall(true, 'connection_failed');
   }
 }
@@ -3333,6 +3531,8 @@ function closeCall(sendEnd = true, reason = null) {
   state.call = null;
   clearTimeout(call.timeout);
   clearInterval(call.timer);
+  clearTimeout(call.failTimer);
+  clearTimeout(call.wsTimer);
   if (sendEnd) {
     sendWs({
       type: 'call.end',
@@ -3386,6 +3586,443 @@ function toggleCallCamera() {
   if (local) local.style.opacity = enabled ? '1' : '0.35';
 }
 
+
+
+
+
+/* --------------------------------------------------------------------------
+   Sticker packs
+   -------------------------------------------------------------------------- */
+async function loadStickerPacks() {
+  state.stickerPacks = (await api('/stickers/packs')) || [];
+  if (
+    !state.activeStickerPack ||
+    !state.stickerPacks.some((pack) => pack.id === state.activeStickerPack)
+  ) {
+    state.activeStickerPack = state.stickerPacks[0]?.id || null;
+  }
+  renderStickerPacks();
+}
+
+function renderStickerPacks() {
+  const tabs = $('sticker-pack-tabs');
+  const grid = $('sticker-grid');
+  tabs.replaceChildren();
+  grid.replaceChildren();
+  for (const pack of state.stickerPacks) {
+    const tab = el('button', `sticker-pack-tab${pack.id === state.activeStickerPack ? ' active' : ''}`);
+    tab.type = 'button';
+    tab.append(el('span', '', pack.emoji || '😀'), el('span', '', pack.title));
+    tab.addEventListener('click', () => {
+      state.activeStickerPack = pack.id;
+      renderStickerPacks();
+    });
+    tabs.append(tab);
+  }
+  const pack = state.stickerPacks.find((item) => item.id === state.activeStickerPack);
+  const items = pack?.items || [];
+  $('sticker-empty').classList.toggle('hidden', items.length > 0);
+  for (const item of items) {
+    const tile = el('button', 'sticker-tile');
+    tile.type = 'button';
+    const img = el('img');
+    img.src = item.content_url;
+    img.alt = 'Стикер';
+    img.loading = 'lazy';
+    tile.append(img);
+    tile.addEventListener('click', () => sendStickerFromPack(pack.id, item.id));
+    grid.append(tile);
+  }
+}
+
+async function openStickerModal() {
+  if (!state.activeChatId) {
+    toast('Сначала откройте чат');
+    return;
+  }
+  $('sticker-empty').classList.add('hidden');
+  try {
+    await loadStickerPacks();
+  } catch (error) {
+    toast(error.message || 'Не удалось загрузить стикеры');
+    return;
+  }
+  $('sticker-modal').classList.remove('hidden');
+}
+
+async function createStickerPack() {
+  const input = $('sticker-pack-title');
+  const title = input.value.trim();
+  if (!title) {
+    toast('Введите название набора');
+    return;
+  }
+  try {
+    const pack = await api('/stickers/packs', {
+      method: 'POST',
+      body: { title },
+    });
+    input.value = '';
+    state.activeStickerPack = pack?.id || state.activeStickerPack;
+    await loadStickerPacks();
+    toast('Набор создан');
+  } catch (error) {
+    toast(error.message || 'Не удалось создать набор');
+  }
+}
+
+async function saveStickerToDefault(attachmentId) {
+  try {
+    await api('/stickers/default', {
+      method: 'POST',
+      body: { attachment_id: attachmentId },
+    });
+    if (!$('sticker-modal').classList.contains('hidden')) {
+      await loadStickerPacks();
+    }
+  } catch {
+    /* a sticker can still be sent even if saving failed */
+  }
+}
+
+async function sendStickerFromPack(packId, attachmentId) {
+  if (!state.activeChatId) return;
+  const chatId = state.activeChatId;
+  try {
+    const message = await api(
+      `/stickers/packs/${packId}/items/${attachmentId}/send`,
+      { method: 'POST', body: { chat_id: chatId } },
+    );
+    addMessage(chatId, message);
+    if (state.activeChatId === chatId) {
+      renderMessages({ toBottom: true });
+      updateLocalRead(chatId, message.id);
+      scheduleRead();
+      scrollToBottom();
+    }
+    updateChatPreviewFromMessage(chatId, message, { force: true });
+  } catch (error) {
+    toast(error.message || 'Не удалось отправить стикер');
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Gifts and stars
+   -------------------------------------------------------------------------- */
+function updateProfileStars() {
+  if (!state.me) return;
+  const stars = Number(state.me.star_balance) || 0;
+  const profileNode = $('profile-stars');
+  if (profileNode) profileNode.textContent = `⭐ ${stars} звёзд`;
+  const giftNode = $('gift-balance');
+  if (giftNode) giftNode.textContent = `Ваш баланс: ⭐ ${stars} звёзд`;
+}
+
+function renderProfileGifts() {
+  const grid = $('profile-gifts');
+  if (!grid) return;
+  grid.replaceChildren();
+  if (!state.myGifts.length) {
+    grid.append(el('div', 'sticker-empty', 'Пока никто не дарил подарки.'));
+    return;
+  }
+  for (const item of state.myGifts) {
+    const card = el('div', 'profile-gift-card');
+    card.append(el('div', 'gift-emoji', item.gift.emoji));
+    const body = el('div', 'gift-card-body');
+    body.append(
+      el('strong', '', `${item.gift.name}`),
+      el('span', '', `от ${item.sender?.display_name || 'Пользователя'}`),
+    );
+    if (item.message) body.append(el('em', '', `«${item.message}»`));
+    card.append(body);
+    grid.append(card);
+  }
+}
+
+async function loadMyGifts() {
+  if (!state.me) return;
+  try {
+    state.myGifts = (await api(`/gifts/user/${state.me.id}`)) || [];
+    renderProfileGifts();
+  } catch {
+    /* profile still works without gifts */
+  }
+}
+
+function giftRarityLabel(rarity) {
+  switch (rarity) {
+    case 'legendary': return 'легендарный';
+    case 'epic': return 'эпический';
+    case 'rare': return 'редкий';
+    default: return 'обычный';
+  }
+}
+
+function renderGiftCatalog() {
+  const grid = $('gift-grid');
+  grid.replaceChildren();
+  for (const gift of state.giftsCatalog) {
+    const card = el('button', `gift-card ${gift.rarity || 'common'}`);
+    card.type = 'button';
+    card.dataset.giftId = String(gift.id);
+    card.title = gift.description || gift.name;
+    card.append(
+      el('span', 'gift-emoji', gift.emoji),
+      el('span', 'gift-name', gift.name),
+      el('span', 'gift-price', `⭐ ${gift.price}`),
+      el('span', 'gift-rarity', giftRarityLabel(gift.rarity)),
+    );
+    if (Number(state.selectedGift) === Number(gift.id)) card.classList.add('selected');
+    card.addEventListener('click', () => {
+      state.selectedGift = gift.id;
+      for (const node of grid.querySelectorAll('.gift-card')) {
+        node.classList.toggle('selected', Number(node.dataset.giftId) === Number(gift.id));
+      }
+    });
+    grid.append(card);
+  }
+}
+
+async function openGiftModal() {
+  const chat = state.activeChat;
+  if (!chat || chat.kind !== 'private') {
+    toast('Подарки можно дарить в личном чате');
+    return;
+  }
+  if (!state.giftsCatalog.length) {
+    try {
+      state.giftsCatalog = (await api('/gifts/catalog')) || [];
+    } catch (error) {
+      toast(error.message || 'Не удалось загрузить подарки');
+      return;
+    }
+  }
+  if (!state.selectedGift && state.giftsCatalog.length) {
+    state.selectedGift = state.giftsCatalog[0].id;
+  }
+  $('gift-error').classList.add('hidden');
+  $('gift-message-input').value = '';
+  updateProfileStars();
+  renderGiftCatalog();
+  $('gift-modal').classList.remove('hidden');
+}
+
+async function sendGift() {
+  const chat = state.activeChat;
+  if (!chat || chat.kind !== 'private' || !state.selectedGift) return;
+  const button = $('gift-send');
+  button.disabled = true;
+  try {
+    const response = await api('/gifts/send', {
+      method: 'POST',
+      body: {
+        chat_id: chat.id,
+        gift_id: Number(state.selectedGift),
+        message: $('gift-message-input').value.trim(),
+      },
+    });
+    if (response?.star_balance != null) {
+      state.me = { ...(state.me || {}), star_balance: response.star_balance };
+      updateProfileStars();
+    }
+    $('gift-modal').classList.add('hidden');
+    toast(`Подарок «${response?.gift?.gift?.name || 'подарок'}» отправлен`);
+    if (response?.gift) {
+      // The WS event updates the recipient's profile; the sender only needs
+      // the fresh balance.
+    }
+  } catch (error) {
+    const node = $('gift-error');
+    node.textContent = error.message || 'Не удалось отправить подарок';
+    node.classList.remove('hidden');
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function handleGiftReceived(event) {
+  const gift = event?.gift;
+  if (!gift) return;
+  if (gift.recipient_id === state.me?.id) {
+    if (!$('profile-modal').classList.contains('hidden')) loadMyGifts();
+    else if (!state.myGifts.length) state.myGifts = [gift];
+    toast(`🎁 Вам подарок: ${gift.gift.emoji} ${gift.gift.name}`);
+    if (
+      state.notificationsEnabled &&
+      'Notification' in window &&
+      Notification.permission === 'granted' &&
+      document.visibilityState !== 'visible'
+    ) {
+      try {
+        new Notification('🎁 Вам подарок', {
+          body: `${gift.sender?.display_name || 'Кто-то'} подарил ${gift.gift.emoji} ${gift.gift.name}`,
+          tag: 'gift',
+        });
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  if (state.selectedGift && $('gift-modal').classList.contains('hidden') === false) {
+    updateProfileStars();
+  }
+}
+
+/* --------------------------------------------------------------------------
+   Reactions
+   -------------------------------------------------------------------------- */
+const REACTION_EMOJIS = ['👍','❤️','😂','😮','😢','🔥','🎉','👏','😍','🤔','😎','😡','🥰','🤯','🙏','👌'];
+
+function openReactionModal(message) {
+  state.reactionTarget = message;
+  const grid = $('reaction-picker');
+  grid.replaceChildren();
+  for (const emoji of REACTION_EMOJIS) {
+    const button = el('button', 'reaction-option', emoji);
+    button.type = 'button';
+    button.addEventListener('click', () => {
+      const target = state.reactionTarget;
+      $('reaction-modal').classList.add('hidden');
+      state.reactionTarget = null;
+      if (target) toggleReaction(target, emoji);
+    });
+    grid.append(button);
+  }
+  $('reaction-modal').classList.remove('hidden');
+}
+
+async function toggleReaction(message, emoji) {
+  try {
+    const reactions = await api(`/messages/${message.id}/reactions`, {
+      method: 'POST',
+      body: { emoji },
+    });
+    message.reactions = reactions || [];
+    if (state.activeChatId === message.chat_id) {
+      renderMessages({ keepScroll: true });
+    }
+  } catch (error) {
+    toast(error.message || 'Не удалось поставить реакцию');
+  }
+}
+
+function handleReactionEvent(event) {
+  const message = findMessage(event.chat_id, event.message_id);
+  if (!message) return;
+  message.reactions = event.reactions || [];
+  if (state.activeChatId === event.chat_id) {
+    renderMessages({ keepScroll: true });
+  }
+}
+
+/* --------------------------------------------------------------------------
+   New Year theme + snow
+   -------------------------------------------------------------------------- */
+function updateThemeUi() {
+  const toggle = $('newyear-toggle');
+  if (toggle) toggle.checked = state.newyear;
+}
+
+function applyTheme() {
+  document.body.classList.toggle('newyear', state.newyear);
+  updateThemeUi();
+  if (state.newyear) startSnow();
+  else stopSnow();
+}
+
+function initTheme() {
+  let saved = null;
+  try {
+    saved = localStorage.getItem('ct_theme');
+  } catch {
+    saved = null;
+  }
+  const month = new Date().getMonth();
+  state.newyear = saved === 'newyear' || (!saved && (month === 11 || month === 0));
+  applyTheme();
+}
+
+function setNewYear(enabled) {
+  state.newyear = Boolean(enabled);
+  try {
+    localStorage.setItem('ct_theme', state.newyear ? 'newyear' : 'default');
+  } catch {
+    /* ignore */
+  }
+  applyTheme();
+}
+
+const snow = { flakes: [], frame: 0, width: 0, height: 0 };
+
+function resizeSnow() {
+  const canvas = $('snow-canvas');
+  if (!canvas) return;
+  snow.width = window.innerWidth;
+  snow.height = window.innerHeight;
+  canvas.width = snow.width;
+  canvas.height = snow.height;
+  if (!snow.flakes.length) {
+    snow.flakes = Array.from({ length: 90 }, () => ({
+      x: Math.random() * snow.width,
+      y: Math.random() * snow.height,
+      r: 1 + Math.random() * 2.6,
+      speed: 0.35 + Math.random() * 1.1,
+      drift: -0.35 + Math.random() * 0.7,
+      phase: Math.random() * Math.PI * 2,
+      gold: Math.random() < 0.18,
+    }));
+  }
+}
+
+function tickSnow() {
+  if (!state.newyear) return;
+  const canvas = $('snow-canvas');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  if (canvas.width !== window.innerWidth || canvas.height !== window.innerHeight) {
+    resizeSnow();
+  }
+  ctx.clearRect(0, 0, snow.width, snow.height);
+  for (const flake of snow.flakes) {
+    flake.y += flake.speed;
+    flake.x += flake.drift + Math.sin(flake.phase + flake.y / 80) * 0.25;
+    if (flake.y > snow.height + 5) {
+      flake.y = -5;
+      flake.x = Math.random() * snow.width;
+    }
+    if (flake.x < -5) flake.x = snow.width + 5;
+    if (flake.x > snow.width + 5) flake.x = -5;
+    ctx.beginPath();
+    ctx.fillStyle = flake.gold
+      ? 'rgba(240, 198, 116, 0.75)'
+      : 'rgba(255, 255, 255, 0.72)';
+    ctx.arc(flake.x, flake.y, flake.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  snow.frame = requestAnimationFrame(tickSnow);
+}
+
+function startSnow() {
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+  if (snow.frame) return;
+  resizeSnow();
+  snow.frame = requestAnimationFrame(tickSnow);
+}
+
+function stopSnow() {
+  if (snow.frame) cancelAnimationFrame(snow.frame);
+  snow.frame = 0;
+  const canvas = $('snow-canvas');
+  const ctx = canvas?.getContext('2d');
+  if (canvas && ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+}
+
+window.addEventListener('resize', () => {
+  if (state.newyear) resizeSnow();
+});
+
 /* --------------------------------------------------------------------------
    Event wiring
    -------------------------------------------------------------------------- */
@@ -3402,6 +4039,32 @@ function bindEvents() {
   $('empty-new-chat').addEventListener('click', openNewChatModal);
 
   $('profile-close').addEventListener('click', closeProfileModal);
+  $('gift-close').addEventListener('click', () => $('gift-modal').classList.add('hidden'));
+  $('gift-modal').addEventListener('click', (event) => {
+    if (event.target === $('gift-modal')) $('gift-modal').classList.add('hidden');
+  });
+  $('gift-send').addEventListener('click', sendGift);
+  $('sticker-close').addEventListener('click', () => $('sticker-modal').classList.add('hidden'));
+  $('sticker-modal').addEventListener('click', (event) => {
+    if (event.target === $('sticker-modal')) $('sticker-modal').classList.add('hidden');
+  });
+  $('sticker-pack-create').addEventListener('click', createStickerPack);
+  $('sticker-pack-title').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      createStickerPack();
+    }
+  });
+  $('reaction-close').addEventListener('click', () => {
+    state.reactionTarget = null;
+    $('reaction-modal').classList.add('hidden');
+  });
+  $('reaction-modal').addEventListener('click', (event) => {
+    if (event.target === $('reaction-modal')) {
+      state.reactionTarget = null;
+      $('reaction-modal').classList.add('hidden');
+    }
+  });
   $('profile-modal').addEventListener('click', (event) => {
     if (event.target === $('profile-modal')) closeProfileModal();
   });
@@ -3415,6 +4078,9 @@ function bindEvents() {
   $('avatar-remove').addEventListener('click', removeAvatar);
   $('notifications-toggle').addEventListener('change', (event) => {
     toggleNotifications(event.target.checked);
+  });
+  $('newyear-toggle').addEventListener('change', (event) => {
+    setNewYear(event.target.checked);
   });
   $('notification-enable').addEventListener('click', async () => {
     if (Notification.permission === 'denied') {
@@ -3440,6 +4106,7 @@ function bindEvents() {
     $('attach-menu').classList.add('hidden');
     if (action === 'media') $('media-input').click();
     else if (action === 'sticker') $('sticker-input').click();
+    else if (action === 'stickers') openStickerModal();
     else if (action === 'file') $('file-input').click();
     else if (action === 'audio') $('audio-input').click();
   });
@@ -3553,6 +4220,13 @@ function bindEvents() {
     if (event.key === 'Escape') {
       if (!$('image-viewer').classList.contains('hidden')) {
         closeImageViewer();
+      } else if (!$('reaction-modal').classList.contains('hidden')) {
+        state.reactionTarget = null;
+        $('reaction-modal').classList.add('hidden');
+      } else if (!$('gift-modal').classList.contains('hidden')) {
+        $('gift-modal').classList.add('hidden');
+      } else if (!$('sticker-modal').classList.contains('hidden')) {
+        $('sticker-modal').classList.add('hidden');
       } else if (!$('profile-modal').classList.contains('hidden')) {
         closeProfileModal();
       } else if (!$('new-chat-modal').classList.contains('hidden')) {
@@ -3570,6 +4244,7 @@ function bindEvents() {
    Bootstrap
    -------------------------------------------------------------------------- */
 async function init() {
+  initTheme();
   bindEvents();
   loadNotificationPreference();
   updateSendState();

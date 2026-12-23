@@ -4,7 +4,7 @@ use crate::{
     models::{
         chat::KIND_GROUP,
         media::AttachmentDto,
-        message::{MessageDto, MessagePage, ReadState, ReplyPreview, SenderInfo},
+        message::{MessageDto, MessagePage, ReactionSummary, ReadState, ReplyPreview, SenderInfo},
         ws::ServerEvent,
     },
     services::chats,
@@ -230,7 +230,8 @@ pub async fn history(
         if has_more {
             rows.truncate(page.limit as usize);
         }
-        let items = rows.into_iter().map(message_from_row).collect::<Vec<_>>();
+        let mut items = rows.into_iter().map(message_from_row).collect::<Vec<_>>();
+        attach_reactions(&state.pool, &mut items).await?;
         let next_after_id = has_more.then(|| items.last().map(|m| m.id)).flatten();
 
         return Ok(MessagePage {
@@ -286,7 +287,8 @@ pub async fn history(
     }
     rows.reverse();
 
-    let items = rows.into_iter().map(message_from_row).collect::<Vec<_>>();
+    let mut items = rows.into_iter().map(message_from_row).collect::<Vec<_>>();
+    attach_reactions(&state.pool, &mut items).await?;
     let next_before_id = if has_more {
         items.first().map(|m| m.id)
     } else {
@@ -465,6 +467,69 @@ pub async fn mark_read(
     Ok(read_state)
 }
 
+const REACTION_EMOJIS: &[&str] = &[
+    "👍", "❤️", "😂", "😮", "😢", "🔥", "🎉", "👏", "😍", "🤔", "😎", "😡", "🥰", "🤯", "🙏", "👌",
+];
+
+pub async fn toggle_reaction(
+    state: &AppState,
+    message_id: i64,
+    user_id: i64,
+    emoji: &str,
+) -> AppResult<Vec<ReactionSummary>> {
+    let emoji = emoji.trim();
+    if !REACTION_EMOJIS.contains(&emoji) {
+        return Err(AppError::Validation("Недопустимая реакция".into()));
+    }
+    let row = sqlx::query!(
+        "SELECT chat_id, deleted_at FROM messages WHERE id = $1",
+        message_id
+    )
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or_else(|| AppError::NotFound("Сообщение не найдено".into()))?;
+    chats::require_membership(&state.pool, row.chat_id, user_id).await?;
+    if row.deleted_at.is_some() {
+        return Err(AppError::Validation(
+            "Нельзя реагировать на удалённое сообщение".into(),
+        ));
+    }
+
+    let removed = sqlx::query!(
+        "DELETE FROM message_reactions WHERE message_id = $1 AND user_id = $2 AND emoji = $3",
+        message_id,
+        user_id,
+        emoji
+    )
+    .execute(&state.pool)
+    .await?;
+    if removed.rows_affected() == 0 {
+        sqlx::query!(
+            "INSERT INTO message_reactions (message_id, user_id, emoji) VALUES ($1, $2, $3)",
+            message_id,
+            user_id,
+            emoji
+        )
+        .execute(&state.pool)
+        .await?;
+    }
+
+    let mut message = fetch_message(state, message_id).await?;
+    let reactions = std::mem::take(&mut message.reactions);
+    state
+        .hub
+        .publish(
+            row.chat_id,
+            ServerEvent::MessageReactions {
+                chat_id: row.chat_id,
+                message_id,
+                reactions: reactions.clone(),
+            },
+        )
+        .await;
+    Ok(reactions)
+}
+
 pub async fn fetch_message(state: &AppState, message_id: i64) -> AppResult<MessageDto> {
     let row = sqlx::query_as!(
         MessageRow,
@@ -500,7 +565,56 @@ pub async fn fetch_message(state: &AppState, message_id: i64) -> AppResult<Messa
     .await?
     .ok_or_else(|| AppError::NotFound("Сообщение не найдено".into()))?;
 
-    Ok(message_from_row(row))
+    let mut message = message_from_row(row);
+    attach_reactions(&state.pool, std::slice::from_mut(&mut message)).await?;
+    Ok(message)
+}
+
+async fn attach_reactions(pool: &sqlx::PgPool, messages: &mut [MessageDto]) -> AppResult<()> {
+    if messages.is_empty() {
+        return Ok(());
+    }
+    let ids = messages
+        .iter()
+        .map(|message| message.id)
+        .collect::<Vec<_>>();
+    let rows = sqlx::query_as!(
+        ReactionRow,
+        r#"
+        SELECT message_id, emoji,
+               array_agg(user_id ORDER BY user_id) AS "user_ids!"
+        FROM message_reactions
+        WHERE message_id = ANY($1)
+        GROUP BY message_id, emoji
+        ORDER BY message_id, emoji
+        "#,
+        &ids
+    )
+    .fetch_all(pool)
+    .await?;
+    let mut by_message: std::collections::HashMap<i64, Vec<ReactionSummary>> =
+        std::collections::HashMap::new();
+    for row in rows {
+        by_message
+            .entry(row.message_id)
+            .or_default()
+            .push(ReactionSummary {
+                emoji: row.emoji,
+                count: row.user_ids.len() as i64,
+                user_ids: row.user_ids,
+            });
+    }
+    for message in messages {
+        message.reactions = by_message.remove(&message.id).unwrap_or_default();
+    }
+    Ok(())
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct ReactionRow {
+    message_id: i64,
+    emoji: String,
+    user_ids: Vec<i64>,
 }
 
 fn message_from_row(row: MessageRow) -> MessageDto {
@@ -570,6 +684,7 @@ fn message_from_row(row: MessageRow) -> MessageDto {
         },
         attachment,
         reply_to,
+        reactions: Vec::new(),
         created_at: row.created_at,
         edited_at: row.edited_at,
         deleted_at: row.deleted_at,

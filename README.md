@@ -3,9 +3,10 @@
 ![CipherTalk desktop](docs/screenshot-chat.png)
 
 Мессенджер уровня Telegram MVP: личные и групповые чаты, фото/видео/файлы и
-голосовые сообщения, профиль с аватаром, уведомления в браузере, звонки 1:1
-(аудио и видео через WebRTC), история с пагинацией, редактирование и мягкое
-удаление, статусы прочтения и «печатает…». Бэкенд — модульный монолит на Rust,
+голосовые сообщения, стикеры и наборы, реакции, подарки и звёзды, профиль с
+аватаром, уведомления в браузере, звонки 1:1 (аудио/видео WebRTC с TURN),
+история с пагинацией, редактирование и мягкое удаление, статусы прочтения,
+«печатает…» и новогодний режим. Бэкенд — модульный монолит на Rust,
 фронтенд раздаётся тем же процессом.
 
 ```
@@ -154,6 +155,32 @@ python3 tests/e2e.py
   owner/admin группы), tombstone в истории.
 - Автоскролл, разделители по датам, статусы ✓/✓✓.
 
+### Реакции
+- 16 эмодзи-реакций на сообщения, счётчики и подсветка своей реакции.
+- Toggle по клику, realtime-событие `message.reactions`, хранение в
+  `message_reactions`.
+
+### Подарки и звёзды
+- Каталог из 14 подарков (роза, торт, мишка, снежинка, ёлка, алмаз, корона,
+  галактика и др.) с редкостью и ценой.
+- Виртуальный баланс звёзд: 1000 стартовых звёзд у каждого аккаунта, списание
+  при подарке, история в профиле получателя.
+- Подарок отправляется из личного чата, приходит realtime-событием
+  `gift.received` и отображается в разделе «Подарки».
+- Это игровая валюта без реальных платежей; Telegram Stars/маркетплейс
+  подарков не подключены.
+
+### Стикер-паки
+- Базовый набор «Мои стикеры» у каждого пользователя.
+- Создание своих наборов, добавление стикеров, выбор из панели и отправка.
+- Новый GIF-стикер автоматически сохраняется в базовый набор.
+- Повторная отправка из набора создаёт новое вложение (файл копируется).
+
+### Новогодний режим
+- Включается автоматически в декабре/январе, переключается в профиле.
+- Снег на canvas, золотые акценты, зимняя палитра и праздничные подарки;
+  уважает `prefers-reduced-motion`.
+
 ### Медиа и голос
 - Фото, видео, произвольные файлы и голосовые сообщения (до 50 МБ).
 - Клиентское сжатие фото до 2048 px, превью 640 px, постер видео через canvas.
@@ -164,7 +191,7 @@ python3 tests/e2e.py
   дорожка и управление воспроизведением.
 - Просмотр фото в полноэкранном viewer, скачивание файлов.
 - **Стикеры:** создание GIF-стикера из фото или видео до 5 секунд (ffmpeg),
-  отправка и отображение без пузыря.
+  отправка, отображение без пузыря и организация в наборы.
 
 ![Медиа](docs/screenshot-media.png)
 
@@ -180,20 +207,25 @@ python3 tests/e2e.py
   уведомлений заблокирован браузером.
 
 ### Звонки
-- 1:1 аудио/видео WebRTC: offer/answer/ICE через существующий WebSocket,
-  STUN, mute, камера, таймер, accept/decline, busy и timeout.
+- 1:1 аудио/видео WebRTC: offer/answer/ICE/renegotiate через WebSocket,
+  STUN + настраиваемый TURN, mute, камера, таймер, accept/decline, busy и
+  timeout.
+- ICE-restart и повторное подключение при обрыве, fallback видео→аудио,
+  закрытие звонка на других устройствах после принятия.
 - Signaling идёт через Redis Pub/Sub, поэтому работает между инстансами.
 - Требуется HTTPS (или localhost) и разрешение на микрофон/камеру.
-- Групповые звонки и TURN для сложного NAT пока не входят в MVP.
+- Групповые звонки и собственный coturn пока не входят в MVP; используется общий OpenRelay TURN.
 
 ![Звонок](docs/screenshot-call.png)
 
 ### Realtime
 - `/ws?token=<jwt>`, проверка JWT, сессии и Origin.
 - Подписка на чаты с проверкой членства на сервере.
-- События: `message.new`, `message.edited`, `message.deleted`, `typing`,
-  `read.updated`, `chat.removed`, `user.updated`, `call.offer`, `call.answer`,
-  `call.ice`, `call.end`, `ready`, `subscribed`, `pong`, `error`.
+- События: `message.new`, `message.edited`, `message.deleted`,
+  `message.reactions`, `typing`, `read.updated`, `chat.removed`, `user.updated`,
+  `gift.received`, `call.offer`, `call.answer`, `call.renegotiate`,
+  `call.accepted`, `call.ice`, `call.end`, `ready`, `subscribed`, `pong`,
+  `error`.
 - Redis Pub/Sub (`ct:events`, `ct:control`) для нескольких инстансов, локальный
   fast-path и дедупликация по `origin`; eviction удалённых участников на всех
   инстансах.
@@ -238,6 +270,15 @@ python3 tests/e2e.py
 | POST | `/api/push/subscribe` | Bearer | сохранить push-подписку |
 | POST | `/api/push/unsubscribe` | Bearer | удалить push-подписку |
 | POST | `/api/push/test` | Bearer | тестовое фоновое уведомление |
+| GET | `/api/gifts/catalog` | Bearer | каталог подарков |
+| POST | `/api/gifts/send` | Bearer | подарить подарок в личном чате |
+| GET | `/api/gifts/user/{id}` | Bearer | подарки пользователя |
+| GET | `/api/stickers/packs` | Bearer | наборы стикеров |
+| POST | `/api/stickers/packs` | Bearer | создать набор |
+| POST | `/api/stickers/packs/{id}/items` | Bearer | добавить стикер |
+| POST | `/api/stickers/packs/{id}/items/{aid}/send` | Bearer | отправить из набора |
+| POST | `/api/stickers/default` | Bearer | сохранить в «Мои стикеры» |
+| GET | `/api/rtc/config` | Bearer | STUN/TURN для WebRTC |
 | GET | `/api/chats` | Bearer | список чатов |
 | POST | `/api/chats/private` | Bearer | личный чат `{user_id}` |
 | POST | `/api/chats/group` | Bearer | группа `{title, member_ids}` |
@@ -249,6 +290,7 @@ python3 tests/e2e.py
 | PATCH | `/api/messages/{id}` | Bearer | редактировать |
 | DELETE | `/api/messages/{id}` | Bearer | мягко удалить |
 | POST | `/api/chats/{id}/read` | Bearer | отметить прочитанным |
+| POST | `/api/messages/{id}/reactions` | Bearer | поставить/убрать реакцию |
 | POST | `/api/chats/{id}/attachments` | Bearer | загрузка файла (multipart) |
 | GET | `/api/attachments/{id}/content` | media cookie | поток файла, Range |
 | GET | `/api/attachments/{id}/thumbnail` | media cookie | превью фото/видео |
@@ -296,6 +338,9 @@ python3 tests/e2e.py
 | `MEDIA_TOKEN_TTL_SECS` | `86400` | TTL media-cookie |
 | `VAPID_PRIVATE_KEY` | — | base64 DER PKCS#8 ключ для Web Push |
 | `VAPID_SUBJECT` | `mailto:admin@localhost` | контакт VAPID |
+| `STUN_URLS` | Google STUN | ICE STUN (через запятую) |
+| `TURN_URLS` | — | ICE TURN (через запятую) |
+| `TURN_USERNAME` / `TURN_CREDENTIAL` | — | доступ к TURN |
 | `UPLOAD_DIR` | `uploads` | каталог файлов |
 | `MAX_UPLOAD_MB` | `50` | лимит вложения |
 | `MAX_AVATAR_MB` | `8` | лимит аватара |
@@ -336,15 +381,31 @@ docs/ARCHITECTURE.md подробное описание решений
 
 Подробности: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), деплой: [docs/DEPLOY_ARMBIAN.md](docs/DEPLOY_ARMBIAN.md).
 
+## Резервные копии и сохранность данных
+
+`update.sh` перед каждой сборкой запускает `scripts/backup.sh`; если бэкап не
+удался, обновление останавливается до перезапуска службы. PostgreSQL и uploads
+не очищаются при обновлении. Ежедневный systemd-таймер `ciphertalk-backup.timer`
+делает дамп БД и архив uploads в `/var/backups/ciphertalk` (14 дней), а
+`scripts/restore.sh --db ... --uploads ... --yes` восстанавливает их с
+предварительным safety-бэкапом. Подробности — [docs/DEPLOY_ARMBIAN.md](docs/DEPLOY_ARMBIAN.md).
+
+## Туннели и внешний доступ
+
+Для личного доступа с максимальной скоростью рекомендуется Tailscale
+(прямой WireGuard), для быстрого внешнего HTTPS без аккаунта — Cloudflare Quick
+Tunnel. Гарантировать 200 Мбит/с бесплатно нельзя: скорость зависит от канала,
+маршрута и нагрузки. Сравнение и команды — [docs/TUNNEL.md](docs/TUNNEL.md).
+
 ## Ограничения MVP
 
 Это не полная копия Telegram: пока нет каналов, ботов, историй, секретных
-чатов, облачных файлов на 2 ГБ, поиска по сообщениям, пересылки, реакций,
-групповых звонков, TURN-сервера для сложного NAT, E2E-шифрования и удаления
-аккаунта. Звонки — только 1:1, файлы — до 50 МБ, стикеры — из фото/видео до
-5 секунд. Web Push на iOS требует установки PWA (ограничение Safari). Tailwind
-подключён через CDN по требованию к простоте; для публичного production его
-лучше собрать в статический CSS.
+чатов, облачных файлов на 2 ГБ, поиска по сообщениям, пересылки, групповых
+звонков, собственного coturn, E2E-шифрования, удаления аккаунта и
+маркетплейса/перепродажи подарков. Звонки — только 1:1, файлы — до 50 МБ,
+стикеры — из фото/видео до 5 секунд. Подарки используют виртуальные звёзды без
+реальных платежей. Tailwind подключён через CDN по требованию к простоте; для
+публичного production его лучше собрать в статический CSS.
 
 ## Лицензия
 

@@ -1,0 +1,16 @@
+[Unit]
+Description=CipherTalk optional Cloudflare quick tunnel
+After=network-online.target ciphertalk.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/opt/ciphertalk/scripts/start-cloudflared.sh
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=ciphertalk-tunnel
+
+[Install]
+WantedBy=multi-user.target

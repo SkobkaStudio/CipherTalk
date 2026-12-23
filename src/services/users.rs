@@ -19,7 +19,7 @@ pub async fn get_me(state: &AppState, user_id: i64) -> AppResult<Me> {
     let user = sqlx::query_as!(
         Me,
         r#"
-        SELECT id, username, email, display_name, bio, avatar_url, created_at, last_seen_at
+        SELECT id, username, email, display_name, bio, avatar_url, star_balance, created_at, last_seen_at
         FROM users WHERE id = $1
         "#,
         user_id
@@ -51,7 +51,7 @@ pub async fn update_me(state: &AppState, user_id: i64, req: UpdateProfileRequest
             bio = COALESCE($3, bio),
             avatar_url = CASE WHEN $4 THEN $5 ELSE avatar_url END
         WHERE id = $1
-        RETURNING id, username, email, display_name, bio, avatar_url, created_at, last_seen_at
+        RETURNING id, username, email, display_name, bio, avatar_url, star_balance, created_at, last_seen_at
         "#,
         user_id,
         display_name,

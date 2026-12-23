@@ -141,7 +141,7 @@ else
   SRC_DIR="$WORK_DIR/repo"
 
   echo "[2/5] синхронизация изменённых и новых файлов..."
-  for dir in src web migrations .sqlx deploy tests docs; do
+  for dir in src web migrations .sqlx deploy scripts tests docs; do
     if [[ -d "$SRC_DIR/$dir" ]]; then
       mkdir -p "$APP_DIR/$dir"
       rsync -a --delete "$SRC_DIR/$dir/" "$APP_DIR/$dir/"
@@ -153,6 +153,11 @@ else
 fi
 
 cd "$APP_DIR"
+
+if [[ "${BACKUP_BEFORE_UPDATE:-1}" == "1" && -x "$APP_DIR/scripts/backup.sh" ]]; then
+  echo "[2.5/5] резервная копия БД и uploads перед обновлением..."
+  "$APP_DIR/scripts/backup.sh" || die "резервная копия не удалась — обновление остановлено, служба не тронута"
+fi
 
 echo "[3/5] сборка release (инкрементальная, только изменённое)..."
 echo "Лог сборки: $BUILD_LOG"
@@ -170,9 +175,16 @@ install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 750 \
   "$APP_DIR/uploads" "$APP_DIR/uploads/avatars" "$APP_DIR/uploads/tmp"
 if [[ -f "$APP_DIR/deploy/ciphertalk.service" ]]; then
   install -o root -g root -m 644 "$APP_DIR/deploy/ciphertalk.service" "/etc/systemd/system/$SERVICE.service"
-  systemctl daemon-reload
 fi
+if [[ -f "$APP_DIR/deploy/ciphertalk-backup.service" ]]; then
+  install -o root -g root -m 644 "$APP_DIR/deploy/ciphertalk-backup.service" /etc/systemd/system/ciphertalk-backup.service
+fi
+if [[ -f "$APP_DIR/deploy/ciphertalk-backup.timer" ]]; then
+  install -o root -g root -m 644 "$APP_DIR/deploy/ciphertalk-backup.timer" /etc/systemd/system/ciphertalk-backup.timer
+fi
+systemctl daemon-reload
 systemctl enable "$SERVICE" >/dev/null 2>&1 || true
+systemctl enable --now ciphertalk-backup.timer >/dev/null 2>&1 || true
 
 PORT="$(sed -n 's/^PORT=//p' "$APP_DIR/.env" | tail -1)"
 PORT="${PORT:-8081}"

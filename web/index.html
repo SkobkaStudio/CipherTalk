@@ -12,6 +12,7 @@
   <noscript>
     <div class="noscript">Для работы CipherTalk нужен JavaScript.</div>
   </noscript>
+  <canvas id="snow-canvas" class="snow-canvas" aria-hidden="true"></canvas>
 
   <!-- ================= AUTH ================= -->
   <div id="auth-screen" class="auth-screen">
@@ -213,6 +214,7 @@
         <div id="attach-menu" class="attach-menu hidden">
           <button type="button" data-attach="media">Фото или видео</button>
           <button type="button" data-attach="sticker">Стикер из фото/видео</button>
+          <button type="button" data-attach="stickers">Стикеры и наборы</button>
           <button type="button" data-attach="file">Файл</button>
           <button type="button" data-attach="audio">Аудиофайл</button>
         </div>
@@ -252,11 +254,26 @@
         </div>
       </div>
 
+      <div id="profile-stars" class="profile-stars"></div>
       <label class="field-label" for="profile-name-input">Имя</label>
       <input id="profile-name-input" class="field-input" type="text" maxlength="64">
       <label class="field-label" for="profile-bio-input">О себе</label>
       <textarea id="profile-bio-input" class="field-input profile-bio" maxlength="280" rows="3"></textarea>
       <div id="profile-username" class="profile-username-line"></div>
+
+      <div class="settings-divider"></div>
+      <div class="profile-section-title">Подарки</div>
+      <div id="profile-gifts" class="gift-grid profile-gift-grid"></div>
+
+      <div class="settings-divider"></div>
+      <label class="toggle-row" for="newyear-toggle">
+        <div>
+          <div class="toggle-title">Новогодний режим</div>
+          <div id="newyear-hint" class="toggle-hint">Снег, золото и праздничное настроение.</div>
+        </div>
+        <input id="newyear-toggle" type="checkbox">
+        <span class="toggle-switch" aria-hidden="true"></span>
+      </label>
 
       <div class="settings-divider"></div>
       <label class="toggle-row" for="notifications-toggle">
@@ -270,6 +287,50 @@
 
       <p id="profile-error" class="auth-error hidden" role="alert"></p>
       <button type="button" id="profile-save" class="btn-primary profile-save">Сохранить</button>
+    </div>
+  </div>
+
+  <!-- ================= REACTION PICKER ================= -->
+  <div id="reaction-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Выбрать реакцию">
+    <div class="modal-card reaction-card">
+      <header class="modal-header">
+        <h3>Реакция</h3>
+        <button type="button" id="reaction-close" class="icon-btn" aria-label="Закрыть">✕</button>
+      </header>
+      <div id="reaction-picker" class="reaction-grid"></div>
+    </div>
+  </div>
+
+  <!-- ================= GIFT ================= -->
+  <div id="gift-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Подарить подарок">
+    <div class="modal-card gift-card">
+      <header class="modal-header">
+        <h3>Подарить подарок</h3>
+        <button type="button" id="gift-close" class="icon-btn" aria-label="Закрыть">✕</button>
+      </header>
+      <div id="gift-balance" class="gift-balance"></div>
+      <div id="gift-grid" class="gift-grid"></div>
+      <label class="field-label" for="gift-message-input">Пожелание <span class="field-optional">необязательно</span></label>
+      <input id="gift-message-input" class="field-input" type="text" maxlength="280" placeholder="С Новым годом!">
+      <p id="gift-error" class="auth-error hidden" role="alert"></p>
+      <button type="button" id="gift-send" class="btn-primary gift-send">Подарить</button>
+    </div>
+  </div>
+
+  <!-- ================= STICKER PACKS ================= -->
+  <div id="sticker-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Стикеры">
+    <div class="modal-card sticker-card">
+      <header class="modal-header">
+        <h3>Стикеры</h3>
+        <button type="button" id="sticker-close" class="icon-btn" aria-label="Закрыть">✕</button>
+      </header>
+      <div id="sticker-pack-tabs" class="sticker-pack-tabs"></div>
+      <div class="sticker-pack-toolbar">
+        <input id="sticker-pack-title" class="field-input" type="text" maxlength="48" placeholder="Название нового набора">
+        <button type="button" id="sticker-pack-create" class="btn-secondary">＋ Набор</button>
+      </div>
+      <div id="sticker-grid" class="sticker-grid"></div>
+      <p id="sticker-empty" class="sticker-empty hidden">В этом наборе пока нет стикеров. Создайте стикер из фото или видео в меню вложений.</p>
     </div>
   </div>
 

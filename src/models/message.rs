@@ -20,6 +20,15 @@ pub struct ReplyPreview {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReactionSummary {
+    pub emoji: String,
+    pub count: i64,
+    /// Member ids who reacted. The client uses this to highlight its own
+    /// reaction without needing per-user copies of the message.
+    pub user_ids: Vec<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MessageDto {
     pub id: i64,
     pub chat_id: i64,
@@ -27,6 +36,8 @@ pub struct MessageDto {
     pub content: String,
     pub attachment: Option<AttachmentDto>,
     pub reply_to: Option<ReplyPreview>,
+    #[serde(default)]
+    pub reactions: Vec<ReactionSummary>,
     pub created_at: DateTime<Utc>,
     pub edited_at: Option<DateTime<Utc>>,
     pub deleted_at: Option<DateTime<Utc>>,
@@ -54,6 +65,11 @@ pub struct SendMessageRequest {
 #[derive(Debug, Deserialize)]
 pub struct EditMessageRequest {
     pub content: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ReactionRequest {
+    pub emoji: String,
 }
 
 #[derive(Debug, Deserialize)]

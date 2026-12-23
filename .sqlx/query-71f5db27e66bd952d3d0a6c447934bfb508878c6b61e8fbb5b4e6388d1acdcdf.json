@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        INSERT INTO sticker_packs (owner_id, title, emoji, is_default)\n        VALUES ($1, 'Мои стикеры', '😀', true)\n        ON CONFLICT (owner_id) WHERE is_default DO NOTHING\n        RETURNING id\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "71f5db27e66bd952d3d0a6c447934bfb508878c6b61e8fbb5b4e6388d1acdcdf"
+}

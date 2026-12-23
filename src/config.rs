@@ -38,6 +38,11 @@ pub struct Config {
     /// base64(DER PKCS#8) VAPID private key; Web Push is disabled when absent.
     pub vapid_private_key: Option<String>,
     pub vapid_subject: String,
+
+    pub stun_urls: Vec<String>,
+    pub turn_urls: Vec<String>,
+    pub turn_username: Option<String>,
+    pub turn_credential: Option<String>,
 }
 
 impl Config {
@@ -149,6 +154,40 @@ impl Config {
             .map(|value| value.trim().to_owned())
             .filter(|value| !value.is_empty());
 
+        let parse_ice_urls = |key: &str, default: &str| -> anyhow::Result<Vec<String>> {
+            let raw = env::var(key).unwrap_or_else(|_| default.to_owned());
+            let urls = raw
+                .split(',')
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(ToOwned::to_owned)
+                .collect::<Vec<_>>();
+            if urls.len() > 12 {
+                bail!("{key} supports at most 12 URLs");
+            }
+            for url in &urls {
+                if !(url.starts_with("stun:")
+                    || url.starts_with("stuns:")
+                    || url.starts_with("turn:")
+                    || url.starts_with("turns:"))
+                {
+                    bail!("{key} contains an invalid ICE URL: {url}");
+                }
+            }
+            Ok(urls)
+        };
+        let stun_urls = parse_ice_urls(
+            "STUN_URLS",
+            "stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302",
+        )?;
+        let turn_urls = parse_ice_urls("TURN_URLS", "")?;
+        let turn_username = env::var("TURN_USERNAME")
+            .ok()
+            .filter(|value| !value.is_empty());
+        let turn_credential = env::var("TURN_CREDENTIAL")
+            .ok()
+            .filter(|value| !value.is_empty());
+
         Ok(Self {
             database_url,
             database_max_connections: database_max_connections as u32,
@@ -174,6 +213,10 @@ impl Config {
             rate_limit_api_per_minute: api_rate as u32,
             vapid_private_key,
             vapid_subject,
+            stun_urls,
+            turn_urls,
+            turn_username,
+            turn_credential,
         })
     }
 }

@@ -25,3 +25,4 @@
 
 # Selenium Manager downloads driver here in restricted sandboxes
 /chromedriver/
+.backups/

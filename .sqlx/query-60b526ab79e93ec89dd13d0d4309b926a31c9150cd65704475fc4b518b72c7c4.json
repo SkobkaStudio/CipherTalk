@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        DELETE FROM sticker_pack_items spi\n        USING sticker_packs p\n        WHERE spi.pack_id = p.id AND spi.pack_id = $1\n          AND spi.attachment_id = $2 AND p.owner_id = $3\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "60b526ab79e93ec89dd13d0d4309b926a31c9150cd65704475fc4b518b72c7c4"
+}

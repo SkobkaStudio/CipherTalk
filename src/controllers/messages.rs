@@ -7,7 +7,9 @@ use axum::{
 use crate::{
     models::{
         auth::AuthUser,
-        message::{EditMessageRequest, MessageDto, MessagePage, SendMessageRequest},
+        message::{
+            EditMessageRequest, MessageDto, MessagePage, ReactionRequest, SendMessageRequest,
+        },
     },
     services::messages as message_service,
     state::AppState,
@@ -52,6 +54,17 @@ pub async fn edit(
 ) -> AppResult<Json<MessageDto>> {
     Ok(Json(
         message_service::edit(&state, message_id, auth.user_id, &req.content).await?,
+    ))
+}
+
+pub async fn react(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthUser>,
+    Path(message_id): Path<i64>,
+    Json(req): Json<ReactionRequest>,
+) -> AppResult<Json<Vec<crate::models::message::ReactionSummary>>> {
+    Ok(Json(
+        message_service::toggle_reaction(&state, message_id, auth.user_id, &req.emoji).await?,
     ))
 }
 

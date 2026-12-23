@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily CipherTalk backup
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+Persistent=true
+RandomizedDelaySec=15m
+Unit=ciphertalk-backup.service
+
+[Install]
+WantedBy=timers.target

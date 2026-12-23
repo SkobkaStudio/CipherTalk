@@ -1,0 +1,10 @@
+[Unit]
+Description=CipherTalk database and uploads backup
+After=postgresql.service
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/opt/ciphertalk/scripts/backup.sh
+Nice=10
+IOSchedulingClass=idle

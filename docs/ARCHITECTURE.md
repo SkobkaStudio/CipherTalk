@@ -37,8 +37,11 @@ src/
 │   ├── mod.rs
 │   ├── user.rs        User, PublicUser, UserSearchHit
 │   ├── chat.rs        Chat, ChatSummary, ChatKind, ChatRole
-│   ├── message.rs     Message, MessageDto, MessagePage
+│   ├── message.rs     Message, ReactionSummary, MessageDto
 │   ├── media.rs       AttachmentDto
+│   ├── gift.rs        каталог/подарки/звёзды
+│   ├── sticker.rs     sticker packs
+│   ├── rtc.rs         ICE config
 │   ├── push.rs        push subscription DTO
 │   └── ws.rs          ClientEvent / ServerEvent, включая call.* / user.updated
 ├── controllers/
@@ -47,6 +50,9 @@ src/
 │   ├── chats.rs       list / create private / create group / members
 │   ├── messages.rs    history / send / edit / delete / read
 │   ├── media.rs       upload / content / thumbnail / avatar / stickers
+│   ├── gifts.rs       catalog / send / received
+│   ├── stickers.rs    packs / items / send
+│   ├── rtc.rs         STUN/TURN config
 │   ├── push.rs        VAPID key / subscribe / test
 │   └── health.rs      liveness / readiness
 ├── services/
@@ -54,8 +60,10 @@ src/
 │   ├── users.rs
 │   ├── chats.rs
 │   ├── media.rs       валидация, хранение, ffmpeg-стикеры
+│   ├── gifts.rs       баланс звёзд, подарки, realtime
+│   ├── stickers.rs    наборы и копирование стикеров
 │   ├── push.rs        RFC 8291 encryption + VAPID + curl delivery
-│   └── messages.rs    транзакции, членство, DTO
+│   └── messages.rs    транзакции, членство, реакции, DTO
 ├── middleware/
 │   ├── auth.rs        Bearer JWT → Extension<AuthUser>, кэш сессии
 │   ├── rate_limit.rs  Redis fixed-window middleware
@@ -79,7 +87,8 @@ SQL — только в сервисах, через `sqlx::query!` / `query_as!
 Миграции: [`0001_schema.sql`](../migrations/0001_schema.sql),
 [`0002_triggers.sql`](../migrations/0002_triggers.sql) и
 [`0003_media.sql`](../migrations/0003_media.sql) и
-[`0004_push_stickers.sql`](../migrations/0004_push_stickers.sql).
+[`0004_push_stickers.sql`](../migrations/0004_push_stickers.sql) и
+[`0005_social.sql`](../migrations/0005_social.sql).
 
 | Таблица | Назначение | Ключевые решения |
 |---|---|---|
@@ -90,6 +99,9 @@ SQL — только в сервисах, через `sqlx::query!` / `query_as!
 | `sessions` | refresh-сессии | хранится только SHA-256 от refresh-токена; отзыв через `revoked_at` |
 | `attachments` | фото/видео/голос/файлы/стикеры | `message_id` nullable до отправки, `storage_key`, `thumbnail_key`, метаданные |
 | `push_subscriptions` | Web Push подписки | endpoint unique, p256dh/auth, user_agent |
+| `message_reactions` | реакции | PK (message_id,user_id,emoji) |
+| `gift_catalog` / `user_gifts` | подарки и звёзды | цена/редкость, баланс в users.star_balance |
+| `sticker_packs` / `sticker_pack_items` | наборы стикеров | базовый набор на пользователя |
 
 Денормализации и инварианты:
 
@@ -241,6 +253,14 @@ REST. Outbox-таблица — следующий шаг для строгой 
 | GET | `/api/attachments/{id}/content` | media cookie/Bearer | файл с Range |
 | GET | `/api/attachments/{id}/thumbnail` | media cookie/Bearer | превью |
 | POST/DELETE | `/api/users/me/avatar` | Bearer | загрузка/удаление аватара |
+| POST | `/api/messages/{id}/reactions` | Bearer | toggle реакции |
+| GET | `/api/gifts/catalog` | Bearer | каталог подарков |
+| POST | `/api/gifts/send` | Bearer | подарить в личном чате |
+| GET | `/api/gifts/user/{id}` | Bearer | подарки |
+| GET/POST | `/api/stickers/packs` | Bearer | наборы/создание |
+| POST | `/api/stickers/packs/{id}/items` | Bearer | добавить стикер |
+| POST | `/api/stickers/packs/{id}/items/{aid}/send` | Bearer | отправить стикер |
+| GET | `/api/rtc/config` | Bearer | STUN/TURN |
 | GET | `/api/push/public-key` | Bearer | VAPID public key |
 | POST | `/api/push/subscribe` | Bearer | сохранить подписку |
 | POST | `/api/push/unsubscribe` | Bearer | удалить подписку |

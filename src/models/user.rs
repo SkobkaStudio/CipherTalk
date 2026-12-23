@@ -21,6 +21,7 @@ pub struct Me {
     pub display_name: String,
     pub bio: String,
     pub avatar_url: Option<String>,
+    pub star_balance: i64,
     pub created_at: DateTime<Utc>,
     pub last_seen_at: Option<DateTime<Utc>>,
 }

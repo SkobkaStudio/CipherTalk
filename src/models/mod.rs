@@ -1,7 +1,10 @@
 pub mod auth;
 pub mod chat;
+pub mod gift;
 pub mod media;
 pub mod message;
 pub mod push;
+pub mod rtc;
+pub mod sticker;
 pub mod user;
 pub mod ws;

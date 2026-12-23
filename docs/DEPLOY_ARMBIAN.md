@@ -79,10 +79,11 @@ curl -fsS --cacert /etc/ciphertalk-tls/ca.crt https://192.168.1.34/health/ready
 
 1. скачивает ветку `dev-rust-v` из GitHub (в `/opt/ciphertalk` или временный clone);
 2. синхронизирует новые/изменённые `src web migrations .sqlx deploy`;
-3. собирает только изменившееся (`cargo build --release`, инкрементально, offline с fallback online);
-4. устанавливает бинарник и systemd-юнит, перезапускает службу;
-5. сразу запускает `journalctl -u ciphertalk -f`;
-6. проверяет `health/ready` и `NRestarts`; если служба ушла в restart-loop —
+3. делает резервную копию БД и uploads (`scripts/backup.sh`) и останавливает обновление, если бэкап не удался;
+4. собирает только изменившееся (`cargo build --release`, инкрементально, offline с fallback online);
+5. устанавливает бинарник и systemd-юниты, перезапускает службу;
+6. сразу запускает `journalctl -u ciphertalk -f`;
+7. проверяет `health/ready` и `NRestarts`; если служба ушла в restart-loop —
    **останавливает её и печатает последние 80 строк журнала с ошибкой**.
 
 Скрипт нужно запускать от root; `.env`, `uploads` и `target` не затрагиваются.
@@ -141,9 +142,45 @@ curl -X POST https://192.168.1.34/api/push/test \
 ## Резервная копия
 
 ```bash
-runuser -u postgres -- pg_dump -Fc ciphertalk > /root/ciphertalk-$(date +%F).dump
-tar -C /opt/ciphertalk -czf /root/ciphertalk-uploads-$(date +%F).tar.gz uploads
+/opt/ciphertalk/scripts/backup.sh
+ls -lh /var/backups/ciphertalk
 ```
+
+Скрипт делает `pg_dump` + tar uploads, checksums, хранит 14 дней. Таймер
+`ciphertalk-backup.timer` делает бэкап ежедневно в 03:30. `update.sh` запускает
+бэкап перед каждым обновлением. Восстановление (заменяет текущие данные):
+
+```bash
+/opt/ciphertalk/scripts/restore.sh \
+  --db /var/backups/ciphertalk/db-YYYYMMDD-HHMMSS.dump \
+  --uploads /var/backups/ciphertalk/uploads-YYYYMMDD-HHMMSS.tar.gz --yes
+```
+
+Перед восстановлением скрипт сам делает safety-бэкап. PostgreSQL и uploads
+не затрагиваются при обычном обновлении, поэтому данные сохраняются и после
+перезагрузки. Проверить таймер:
+
+```bash
+systemctl list-timers 'ciphertalk*'
+```
+
+## TURN и звонки
+
+В `/opt/ciphertalk/.env` заданы:
+
+```
+STUN_URLS=stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302
+TURN_URLS=turn:openrelay.metered.ca:80,turn:openrelay.metered.ca:443?transport=tcp,turns:openrelay.metered.ca:443?transport=tcp
+TURN_USERNAME=openrelayproject
+TURN_CREDENTIAL=openrelayproject
+```
+
+Это общий бесплатный TURN (20 ГБ/мес, без гарантий). Для стабильных звонков
+через мобильные сети лучше поднять свой coturn и заменить `TURN_*`.
+
+## Внешний доступ
+
+Скрипты и сравнение Tailscale / Cloudflare Tunnel: [TUNNEL.md](TUNNEL.md).
 
 ## Безопасность
 

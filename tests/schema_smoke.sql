@@ -15,6 +15,8 @@ DECLARE
     bob_id           BIGINT;
     group_id         BIGINT;
     dm_id            BIGINT;
+    pack_id          BIGINT;
+    attachment_id    BIGINT;
     first_msg        BIGINT;
     second_msg       BIGINT;
     dm_key           TEXT;
@@ -110,6 +112,35 @@ BEGIN
     EXCEPTION WHEN unique_violation THEN
         NULL; -- expected
     END;
+
+    -- --- stars, reactions, gifts, sticker packs ---------------------------
+    ASSERT (SELECT star_balance FROM users WHERE id = alice_id) = 1000,
+        'new users must start with 1000 stars';
+
+    INSERT INTO message_reactions (message_id, user_id, emoji)
+    VALUES (first_msg, bob_id, '🔥');
+    ASSERT (SELECT count(*) FROM message_reactions WHERE message_id = first_msg) = 1,
+        'reaction was not stored';
+
+    INSERT INTO user_gifts (sender_id, recipient_id, gift_id, message)
+    SELECT alice_id, bob_id, id, 'С Новым годом!' FROM gift_catalog WHERE slug = 'rose';
+    ASSERT (SELECT count(*) FROM user_gifts WHERE recipient_id = bob_id) = 1,
+        'gift was not stored';
+
+    INSERT INTO attachments
+        (uploader_id, chat_id, kind, file_name, mime_type, size_bytes, storage_key)
+    VALUES
+        (alice_id, group_id, 'sticker', 'sticker.gif', 'image/gif', 2048,
+         'smoke-sticker-key')
+    RETURNING id INTO attachment_id;
+
+    INSERT INTO sticker_packs (owner_id, title, is_default)
+    VALUES (alice_id, 'Мои стикеры', true)
+    RETURNING id INTO pack_id;
+    INSERT INTO sticker_pack_items (pack_id, attachment_id)
+    VALUES (pack_id, attachment_id);
+    ASSERT (SELECT count(*) FROM sticker_pack_items) = 1,
+        'sticker pack item was not stored';
 
     -- --- sessions ---------------------------------------------------------
     INSERT INTO sessions (user_id, refresh_token_hash, expires_at)

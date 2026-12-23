@@ -57,7 +57,7 @@ pub async fn register(
         r#"
         INSERT INTO users (username, email, password_hash, display_name, last_seen_at)
         VALUES ($1, $2, $3, $4, now())
-        RETURNING id, username, email, display_name, bio, avatar_url, created_at, last_seen_at
+        RETURNING id, username, email, display_name, bio, avatar_url, star_balance, created_at, last_seen_at
         "#,
         username,
         email,
@@ -128,7 +128,7 @@ pub async fn login(state: &AppState, req: LoginRequest, user_agent: &str) -> App
         r#"
         UPDATE users SET last_seen_at = now()
         WHERE id = $1
-        RETURNING id, username, email, display_name, bio, avatar_url, created_at, last_seen_at
+        RETURNING id, username, email, display_name, bio, avatar_url, star_balance, created_at, last_seen_at
         "#,
         row.id
     )
@@ -171,7 +171,7 @@ pub async fn refresh(
         r#"
         SELECT s.id AS session_id, s.user_id,
                u.username, u.email, u.display_name, u.bio, u.avatar_url,
-               u.created_at, u.last_seen_at
+               u.star_balance, u.created_at, u.last_seen_at
         FROM sessions s
         JOIN users u ON u.id = s.user_id
         WHERE s.refresh_token_hash = $1
@@ -225,6 +225,7 @@ pub async fn refresh(
         display_name: row.display_name,
         bio: row.bio,
         avatar_url: row.avatar_url,
+        star_balance: row.star_balance,
         created_at: row.created_at,
         last_seen_at: row.last_seen_at,
     };

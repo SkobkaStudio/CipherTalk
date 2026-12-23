@@ -116,6 +116,31 @@ fn build_router(state: AppState) -> anyhow::Result<Router> {
         .route("/push/subscribe", post(controllers::push::subscribe))
         .route("/push/unsubscribe", post(controllers::push::unsubscribe))
         .route("/push/test", post(controllers::push::test))
+        .route("/rtc/config", get(controllers::rtc::config))
+        .route("/gifts/catalog", get(controllers::gifts::catalog))
+        .route("/gifts/send", post(controllers::gifts::send))
+        .route("/gifts/user/:id", get(controllers::gifts::received))
+        .route(
+            "/stickers/packs",
+            get(controllers::stickers::list).post(controllers::stickers::create),
+        )
+        .route("/stickers/packs/:id", delete(controllers::stickers::delete))
+        .route(
+            "/stickers/packs/:id/items",
+            post(controllers::stickers::add_item),
+        )
+        .route(
+            "/stickers/packs/:id/items/:attachment_id",
+            delete(controllers::stickers::remove_item),
+        )
+        .route(
+            "/stickers/packs/:id/items/:attachment_id/send",
+            post(controllers::stickers::send),
+        )
+        .route(
+            "/stickers/default",
+            post(controllers::stickers::add_default),
+        )
         .route(
             "/users/me/avatar",
             post(controllers::media::upload_avatar).delete(controllers::media::delete_avatar),
@@ -141,6 +166,10 @@ fn build_router(state: AppState) -> anyhow::Result<Router> {
         .route(
             "/messages/:id",
             patch(controllers::messages::edit).delete(controllers::messages::delete),
+        )
+        .route(
+            "/messages/:id/reactions",
+            post(controllers::messages::react),
         )
         .route_layer(axum_middleware::from_fn_with_state(
             state.clone(),
